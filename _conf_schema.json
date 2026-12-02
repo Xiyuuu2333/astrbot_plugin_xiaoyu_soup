@@ -1,0 +1,52 @@
+{
+  "enabled": {
+    "description": "启用海龟汤插件",
+    "type": "bool",
+    "default": true
+  },
+  "provider_source_id": {
+    "description": "裁判与出题 API 来源 ID",
+    "type": "string",
+    "default": "qwen",
+    "hint": "读取 AstrBot cmd_config.json 中 provider_sources 对应 ID 的 api_base 与 key（推荐 qwen 走百炼节省计划，也可填 google_gemini_openai）。"
+  },
+  "judge_model": {
+    "description": "海龟汤裁判模型名称",
+    "type": "string",
+    "default": "qwen3.7-flash",
+    "hint": "用于判定群友提问（是/不是/无关/接近）和推理验证的模型，推荐 qwen3.7-flash（快且省钱）。"
+  },
+  "create_model": {
+    "description": "AI 现编海龟汤模型名称",
+    "type": "string",
+    "default": "qwen3.7-flash",
+    "hint": "发送「开汤 AI」现场创作原创海龟汤时使用的模型。"
+  },
+  "default_group_id": {
+    "description": "私聊出汤默认投递群号",
+    "type": "string",
+    "default": "",
+    "hint": "在私聊发送「出汤」未指定群号时，默认投递到该群开局（留空则需在指令后写明群号）。"
+  },
+  "max_questions": {
+    "description": "单局最大提问次数（0 表示不限）",
+    "type": "int",
+    "default": 40
+  },
+  "max_hints": {
+    "description": "单局最多可用提示次数",
+    "type": "int",
+    "default": 3
+  },
+  "auto_expire_minutes": {
+    "description": "无互动自动结束时间（分钟）",
+    "type": "int",
+    "default": 60,
+    "hint": "超过该时长无人提问时，下次开新汤可直接覆盖旧局，避免死锁。"
+  },
+  "allow_in_private": {
+    "description": "允许在私聊独自玩海龟汤",
+    "type": "bool",
+    "default": true
+  }
+}

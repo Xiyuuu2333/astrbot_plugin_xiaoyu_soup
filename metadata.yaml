@@ -1,0 +1,10 @@
+name: astrbot_plugin_xiaoyu_soup
+display_name: 夕小语群聊海龟汤
+desc: 夕小语亲自当主持人的 QQ 群文字海龟汤推理插件：内置 214 道精选与社区去重题库（清汤/红汤/脑洞）+ AI 原创出汤 + 群友私聊投稿代主持 + 线索板与汤王排行榜，支持独立低成本裁判模型配置。
+version: 1.0.0
+author: Xiyuuu2333
+repo: https://github.com/Xiyuuu2333/astrbot_plugin_xiaoyu_soup
+support_platforms:
+  - aiocqhttp
+  - qq_official
+astrbot_version: ">=4.27.0"
