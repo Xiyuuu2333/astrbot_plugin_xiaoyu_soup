@@ -12,7 +12,7 @@ import aiohttp
 
 from astrbot.api import AstrBotConfig, logger
 from astrbot.api.event import AstrMessageEvent, MessageChain, filter
-from astrbot.api.message_components import At, Plain
+from astrbot.api.message_components import At, Plain, Reply
 from astrbot.api.star import Context, Star, register
 
 from .puzzles import BUILTIN_PUZZLES, load_all_puzzles
@@ -120,6 +120,14 @@ def _session_key(event: AstrMessageEvent) -> str:
     return f"group:{event.get_group_id()}"
 
 
+def _quote_result(event: AstrMessageEvent, text: str):
+    """Quote the triggering message in group chat so replies match each question clearly."""
+    msg_id = getattr(getattr(event, "message_obj", None), "message_id", None)
+    if not event.is_private_chat() and msg_id is not None and str(msg_id).strip():
+        return event.chain_result([Reply(id=msg_id), Plain(text)])
+    return event.plain_result(text)
+
+
 @register(
     "astrbot_plugin_xiaoyu_soup",
     "Xiyuuu2333",
@@ -201,7 +209,9 @@ class XiaoyuTurtleSoup(Star):
         user_prompt: str,
         model_key: str = "judge_model",
         temperature: float = 0.25,
-        timeout_sec: int = 30,
+        timeout_sec: int = 40,
+        disable_thinking: bool = True,
+        retries: int = 1,
     ) -> dict[str, Any]:
         creds = self._get_api_creds()
         if not creds:
@@ -209,7 +219,7 @@ class XiaoyuTurtleSoup(Star):
         api_base, api_key, proxy = creds
         model = str(self._cfg(model_key, "qwen3.7-flash") or "qwen3.7-flash").strip()
         url = f"{api_base}/chat/completions"
-        payload = {
+        payload: dict[str, Any] = {
             "model": model,
             "messages": [
                 {"role": "system", "content": system_prompt},
@@ -218,29 +228,45 @@ class XiaoyuTurtleSoup(Star):
             "temperature": temperature,
             "max_tokens": 900,
         }
+        if disable_thinking and model.lower().startswith("qwen"):
+            payload["enable_thinking"] = False
         headers = {
             "Authorization": f"Bearer {api_key}",
             "Content-Type": "application/json",
         }
-        timeout = aiohttp.ClientTimeout(total=timeout_sec)
-        async with aiohttp.ClientSession(timeout=timeout) as session:
-            kwargs: dict[str, Any] = {"headers": headers, "json": payload}
-            if proxy:
-                kwargs["proxy"] = proxy
-            async with session.post(url, **kwargs) as resp:
-                raw = await resp.text()
-                if resp.status >= 400:
-                    raise RuntimeError(f"LLM API HTTP {resp.status}: {raw[:200]}")
-                data = json.loads(raw)
-                content = (
-                    data.get("choices", [{}])[0]
-                    .get("message", {})
-                    .get("content", "")
-                )
-                parsed = _extract_json(content)
-                if not parsed:
-                    raise RuntimeError(f"LLM 未返回合法 JSON: {content[:180]}")
-                return parsed
+
+        last_err: Exception | None = None
+        for attempt in range(retries + 1):
+            try:
+                timeout = aiohttp.ClientTimeout(total=timeout_sec)
+                async with aiohttp.ClientSession(timeout=timeout) as session:
+                    kwargs: dict[str, Any] = {"headers": headers, "json": payload}
+                    if proxy:
+                        kwargs["proxy"] = proxy
+                    async with session.post(url, **kwargs) as resp:
+                        raw = await resp.text()
+                        if resp.status >= 400:
+                            raise RuntimeError(f"LLM API HTTP {resp.status}: {raw[:200]}")
+                        data = json.loads(raw)
+                        content = (
+                            data.get("choices", [{}])[0]
+                            .get("message", {})
+                            .get("content", "")
+                        )
+                        parsed = _extract_json(content)
+                        if not parsed:
+                            raise RuntimeError(f"LLM 未返回合法 JSON: {content[:180]}")
+                        return parsed
+            except (asyncio.TimeoutError, aiohttp.ClientError, RuntimeError) as e:
+                last_err = e
+                if attempt < retries:
+                    logger.warning(
+                        f"[XiaoyuSoup] LLM 调用重试 ({attempt + 1}/{retries}): {type(e).__name__}: {e!r}"
+                    )
+                    await asyncio.sleep(0.5)
+                    continue
+                raise
+        raise last_err or RuntimeError("未知 LLM 调用异常")
 
     def _get_active_game(self, s_key: str) -> dict[str, Any] | None:
         game = self._state["active_games"].get(s_key)
@@ -294,7 +320,8 @@ class XiaoyuTurtleSoup(Star):
             user_prompt=user_p,
             model_key="create_model",
             temperature=0.85,
-            timeout_sec=45,
+            timeout_sec=50,
+            disable_thinking=False,
         )
         for req_k in ("title", "surface", "solution"):
             if not str(data.get(req_k) or "").strip():
@@ -382,7 +409,8 @@ class XiaoyuTurtleSoup(Star):
             user_prompt=user_p,
             model_key="judge_model",
             temperature=0.2,
-            timeout_sec=25,
+            timeout_sec=40,
+            disable_thinking=True,
         )
         verdict = str(data.get("verdict") or "irrelevant").strip().lower()
         if verdict not in VERDICT_BADGES:
@@ -417,7 +445,8 @@ class XiaoyuTurtleSoup(Star):
             user_prompt=user_p,
             model_key="judge_model",
             temperature=0.2,
-            timeout_sec=25,
+            timeout_sec=40,
+            disable_thinking=True,
         )
         progress = int(max(0, min(100, int(data.get("progress", 0) or 0))))
         solved = bool(data.get("solved", False)) or progress >= 85
@@ -639,38 +668,39 @@ class XiaoyuTurtleSoup(Star):
         if raw_text.startswith("/"):
             return
 
-        async with self._lock_for(s_key):
-            game = self._get_active_game(s_key)
-            if not game:
-                return
+        # 4a. View surface
+        if raw_text in ("汤面", "查看汤面", "看汤面"):
+            event.stop_event()
+            p = game["puzzle"]
+            q_cnt = len(game.get("history", []))
+            h_cnt = int(game.get("hints_used", 0))
+            yield _quote_result(
+                event,
+                f"🥣《{p['title']}》【{p['category']} · {p['difficulty']}】\n"
+                f"{p['surface']}\n"
+                f"（已提问 {q_cnt} 次｜已用提示 {h_cnt}/{self._cfg('max_hints', 3)} 次）",
+            )
+            return
 
-            # 4a. View surface
-            if raw_text in ("汤面", "查看汤面", "看汤面"):
-                event.stop_event()
-                p = game["puzzle"]
-                q_cnt = len(game.get("history", []))
-                h_cnt = int(game.get("hints_used", 0))
-                yield event.plain_result(
-                    f"🥣《{p['title']}》【{p['category']} · {p['difficulty']}】\n"
-                    f"{p['surface']}\n"
-                    f"（已提问 {q_cnt} 次｜已用提示 {h_cnt}/{self._cfg('max_hints', 3)} 次）"
-                )
-                return
+        # 4b. View clues
+        if raw_text in ("线索", "复盘", "看线索", "线索板"):
+            event.stop_event()
+            yield _quote_result(event, self._format_clues(game))
+            return
 
-            # 4b. View clues
-            if raw_text in ("线索", "复盘", "看线索", "线索板"):
-                event.stop_event()
-                yield event.plain_result(self._format_clues(game))
-                return
-
-            # 4c. Hint
-            if raw_text in ("提示", "给个提示", "求提示", "来个提示"):
-                event.stop_event()
+        # 4c. Hint
+        if raw_text in ("提示", "给个提示", "求提示", "来个提示"):
+            event.stop_event()
+            async with self._lock_for(s_key):
+                game = self._get_active_game(s_key)
+                if not game:
+                    return
                 max_hints = int(self._cfg("max_hints", 3) or 3)
                 used = int(game.get("hints_used", 0))
                 if used >= max_hints:
-                    yield event.plain_result(
-                        f"提示已经给完啦（{used}/{max_hints}）！实在猜不出来可以发「揭晓」看汤底哦~"
+                    yield _quote_result(
+                        event,
+                        f"提示已经给完啦（{used}/{max_hints}）！实在猜不出来可以发「揭晓」看汤底哦~",
                     )
                     return
                 hints = game["puzzle"].get("hints") or []
@@ -697,88 +727,116 @@ class XiaoyuTurtleSoup(Star):
                             ),
                             model_key="judge_model",
                             temperature=0.4,
-                            timeout_sec=20,
+                            timeout_sec=35,
+                            disable_thinking=True,
                         )
                         hint_text = str(res.get("hint") or "试着重新审视汤面里最反常的那个细节~").strip()
-                    except Exception:
+                    except Exception as e:
+                        logger.warning(f"[XiaoyuSoup] 动态提示生成异常: {type(e).__name__}: {e!r}")
                         hint_text = "试着跳出常规思维，盯紧汤面里最反常的那个细节！"
                 given_hints.append(hint_text)
                 game["hints_used"] = used + 1
                 game["last_active_ts"] = time.time()
                 self._save_state()
-                yield event.plain_result(f"💡 提示 {used + 1}/{max_hints}：{hint_text}")
-                return
+                yield _quote_result(event, f"💡 提示 {used + 1}/{max_hints}：{hint_text}")
+            return
 
-            # 4d. Reveal / End
-            if raw_text in ("揭晓", "看汤底", "汤底", "结束海龟汤", "结束游戏", "不玩了", "投降"):
-                event.stop_event()
+        # 4d. Reveal / End
+        if raw_text in ("揭晓", "看汤底", "汤底", "结束海龟汤", "结束游戏", "不玩了", "投降"):
+            event.stop_event()
+            async with self._lock_for(s_key):
+                game = self._get_active_game(s_key)
+                if not game:
+                    return
                 self._state["active_games"].pop(s_key, None)
                 self._save_state()
-                yield event.plain_result(self._format_reveal(game))
-                return
+                yield _quote_result(event, self._format_reveal(game))
+            return
 
-            # 4e. Full guess (猜 ...)
-            guess_m = _GUESS_RE.match(raw_text)
-            if guess_m:
-                event.stop_event()
-                guess_content = guess_m.group(1).strip()
-                user_id = str(event.get_sender_id())
-                user_name = str(event.get_sender_name() or user_id)
-                try:
-                    verdict = await self._judge_guess(game, user_name, guess_content)
-                except Exception as e:
-                    logger.error(f"[XiaoyuSoup] 推理裁判异常: {e}")
-                    yield event.plain_result("唔，裁判大脑刚刚卡壳了一下，再发一次试试~")
+        # 4e. Full guess (猜 ...) — run LLM judge outside lock so concurrent players don't block each other
+        guess_m = _GUESS_RE.match(raw_text)
+        if guess_m:
+            event.stop_event()
+            guess_content = guess_m.group(1).strip()
+            user_id = str(event.get_sender_id())
+            user_name = str(event.get_sender_name() or user_id)
+            snap_puzzle_id = game["puzzle"]["id"]
+            snap_game = {"puzzle": dict(game["puzzle"])}
+            try:
+                verdict = await self._judge_guess(snap_game, user_name, guess_content)
+            except Exception as e:
+                logger.error(f"[XiaoyuSoup] 推理裁判异常: {type(e).__name__}: {e!r}")
+                yield _quote_result(event, "唔，裁判大脑刚刚卡壳了一下，再发一次试试~")
+                return
+            async with self._lock_for(s_key):
+                cur_game = self._get_active_game(s_key)
+                if not cur_game or cur_game["puzzle"]["id"] != snap_puzzle_id:
                     return
-                game["last_active_ts"] = time.time()
+                cur_game["last_active_ts"] = time.time()
                 if verdict["solved"]:
                     self._record_win(s_key, user_id, user_name)
                     self._state["active_games"].pop(s_key, None)
                     self._save_state()
-                    yield event.plain_result(
-                        self._format_reveal(game, winner_name=user_name, extra_comment=verdict["feedback"])
+                    yield _quote_result(
+                        event,
+                        self._format_reveal(cur_game, winner_name=user_name, extra_comment=verdict["feedback"]),
                     )
                 else:
                     self._save_state()
-                    yield event.plain_result(
-                        f"🔍 推理还原度：{verdict['progress']}%\n{verdict['feedback']}"
+                    yield _quote_result(
+                        event,
+                        f"🔍 推理还原度：{verdict['progress']}%\n{verdict['feedback']}",
                     )
+            return
+
+        # 4f. Yes/No question (either "问 ..." OR "@夕小语 <question>")
+        question_text = ""
+        ask_m = _ASK_RE.match(raw_text)
+        if ask_m:
+            question_text = ask_m.group(1).strip()
+        elif is_at:
+            question_text = raw_text
+
+        if not question_text:
+            return
+
+        event.stop_event()
+        user_id = str(event.get_sender_id())
+        user_name = str(event.get_sender_name() or user_id)
+
+        async with self._lock_for(s_key):
+            cur_game = self._get_active_game(s_key)
+            if not cur_game:
                 return
-
-            # 4f. Yes/No question (either "问 ..." OR "@夕小语 <question>")
-            question_text = ""
-            ask_m = _ASK_RE.match(raw_text)
-            if ask_m:
-                question_text = ask_m.group(1).strip()
-            elif is_at:
-                question_text = raw_text
-
-            if not question_text:
-                return
-
-            event.stop_event()
-            user_id = str(event.get_sender_id())
-            user_name = str(event.get_sender_name() or user_id)
-
             max_q = int(self._cfg("max_questions", 40) or 0)
-            if max_q > 0 and len(game.get("history", [])) >= max_q:
+            if max_q > 0 and len(cur_game.get("history", [])) >= max_q:
                 self._state["active_games"].pop(s_key, None)
                 self._save_state()
-                yield event.plain_result(
-                    f"⏰ 已经问满 {max_q} 轮啦，这锅汤自动收锅揭晓！\n\n" + self._format_reveal(game)
+                yield _quote_result(
+                    event,
+                    f"⏰ 已经问满 {max_q} 轮啦，这锅汤自动收锅揭晓！\n\n" + self._format_reveal(cur_game),
                 )
                 return
+            snap_puzzle_id = cur_game["puzzle"]["id"]
+            snap_game = {
+                "puzzle": dict(cur_game["puzzle"]),
+                "history": list(cur_game.get("history", [])[-8:]),
+            }
 
-            try:
-                res = await self._judge_question(game, user_name, question_text)
-            except Exception as e:
-                logger.error(f"[XiaoyuSoup] 问答裁判异常: {e}")
-                yield event.plain_result("唔，刚刚走神没听清，再问我一次呀~")
+        try:
+            res = await self._judge_question(snap_game, user_name, question_text)
+        except Exception as e:
+            logger.error(f"[XiaoyuSoup] 问答裁判异常: {type(e).__name__}: {e!r}")
+            yield _quote_result(event, "唔，刚刚走神没听清，再问我一次呀~")
+            return
+
+        async with self._lock_for(s_key):
+            cur_game = self._get_active_game(s_key)
+            if not cur_game or cur_game["puzzle"]["id"] != snap_puzzle_id:
                 return
-
             badge = VERDICT_BADGES[res["verdict"]]
-            game["last_active_ts"] = time.time()
-            game.setdefault("history", []).append({
+            cur_game["last_active_ts"] = time.time()
+            cur_game.setdefault("history", []).append({
                 "asker": user_name,
                 "q": question_text[:100],
                 "verdict": badge,
@@ -787,23 +845,24 @@ class XiaoyuTurtleSoup(Star):
 
             if res["verdict"] in ("yes", "partial") and res["clue"]:
                 clue_line = f"[{badge}] {res['clue']}"
-                if clue_line not in game.setdefault("clues", []):
-                    game["clues"].append(clue_line)
+                if clue_line not in cur_game.setdefault("clues", []):
+                    cur_game["clues"].append(clue_line)
 
             if res["solved"]:
                 self._record_win(s_key, user_id, user_name)
                 self._state["active_games"].pop(s_key, None)
                 self._save_state()
-                yield event.plain_result(
-                    self._format_reveal(game, winner_name=user_name, extra_comment=res["comment"])
+                yield _quote_result(
+                    event,
+                    self._format_reveal(cur_game, winner_name=user_name, extra_comment=res["comment"]),
                 )
                 return
 
             self._save_state()
-            q_num = len(game["history"])
+            q_num = len(cur_game["history"])
             reply = f"{badge}"
             if res["comment"]:
                 reply += f"｜{res['comment']}"
             if max_q > 0 and q_num >= max_q - 5:
                 reply += f"\n（剩余提问次数：{max_q - q_num}）"
-            yield event.plain_result(reply)
+            yield _quote_result(event, reply)
