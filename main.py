@@ -32,7 +32,7 @@ VERDICT_BADGES: dict[str, str] = {
 }
 
 _START_CMD_RE = re.compile(
-    r"^/?(?:开汤|开一锅汤|海龟汤|(?:来|出)(?:一?[个盘局锅碗道份])?海龟汤|玩海龟汤)(?:[吧呀呗啊～~])?(?:\s+(清汤|红汤|脑洞|精选|ai|AI|现编|原创|随机))?$",
+    r"^/?(?:(?:再|帮我|给我|我想|想|一起|大家)?(?:开|来|出|整|搞|玩|炖|熬)(?:一?[个把盘局锅碗道份])?(?:(清汤|红汤|脑洞|精选|ai|AI|现编|原创|随机)\s*)?海龟汤(?:玩玩|吧|呀|呗|啊|嘛|哦|～|~)*|开汤|开一锅汤|海龟汤(?:吧|呀|呗|啊|～|~)*)(?:\s+(清汤|红汤|脑洞|精选|ai|AI|现编|原创|随机))?$",
     re.IGNORECASE,
 )
 _GUESS_RE = re.compile(r"^(?:猜|我猜|真相|推理|还原|验证)[：:\s]+(.+)$", re.DOTALL)
@@ -585,7 +585,7 @@ class XiaoyuTurtleSoup(Star):
             logger.error(f"[XiaoyuSoup] 私聊出汤投递群 {group_id} 失败: {e}")
             return f"呜哇，往群 {group_id} 发开锅消息失败了：{e}"
 
-    @filter.event_message_type(filter.EventMessageType.ALL, priority=80)
+    @filter.event_message_type(filter.EventMessageType.ALL, priority=120)
     async def on_message(self, event: AstrMessageEvent):
         if not self._cfg("enabled", True):
             return
@@ -634,7 +634,7 @@ class XiaoyuTurtleSoup(Star):
                         f"发「汤面」重看题目，或者发「揭晓」结束这局再开新锅~"
                     )
                     return
-                mode_arg = (start_m.group(1) or "").strip()
+                mode_arg = (start_m.group(1) or start_m.group(2) or "").strip()
                 try:
                     if mode_arg.lower() in ("ai", "现编", "原创"):
                         yield event.plain_result("等我两秒，现给你熬一锅全新的原创海龟汤…🥣")
