@@ -1,84 +1,29 @@
-# astrbot_plugin_xiaoyu_soup
+# AstrBot Turtle Soup Host Plugin | 夕小语群聊文字海龟汤插件
 
-面向 [AstrBot](https://github.com/AstrBotDevs/AstrBot)（v4.27+）的 **QQ 群多人文字海龟汤推理插件**，由机器人化身主持人，在群聊中轻松开锅喝汤。
+**English** | [中文](#中文说明)
 
-## 核心特性
+A multiplayer QQ group text-based Lateral Thinking Puzzle (**Turtle Soup / 海龟汤**) host plugin for AstrBot, featuring a 214-puzzle deduplicated bank, AI original puzzle generation, private-chat anonymous puzzle submission, clue board, and group leaderboard.
 
-- **214 道去重题库，开箱即玩**
-  - 内置 **36 道精选题**（清汤 / 红汤 / 脑洞各 12 道，均配核心真相要点与 3 级手写渐进提示）；
-  - 整合去重后的 **178 道社区经典题库**（共计 **214 道**：清汤 50 / 红汤 149 / 脑洞 15），同群自动记录已玩题号避免重复抽题。
-- **AI 现场原创出汤（`开汤 AI`）**
-  - 支持随时让模型按结构化 JSON 现场原创一道全新的海龟汤（含汤面、汤底、核心要点与 3 级提示）。
-- **隐藏玩法：神秘汤主（私聊投稿，群内匿名代主持）**
-  - 群友可私聊机器人发送 `出汤` 提交自己准备的「汤面 + 汤底」，插件自动提炼推理要点与提示，把汤面匿名端到目标群开局，汤底严格保密。
-- **零冲突群聊交互 & 反剧透设计**
-  - 未开局时不拦截任何聊天；开局后**只有 `@机器人`、显式前缀（`问` / `猜`）或精确游戏指令**会触发裁判，群友互相讨论推理绝不误插话；
-  - 绝不拦截其他插件的 `/` 斜杠指令；汤底独立保存在插件本地状态文件（支持重启恢复残局），不污染普通群聊上下文与记忆库；
-  - 裁判严格返回 `✅ 是` / `❌ 不是` / `⚪ 无关` / `🟡 接近了（部分正确）` / `❓ 一次只问一个问题` + 不剧透的简短主持反应，并自动维护本局「线索板」与群内「汤王榜」。
-- **独立低成本裁判模型分层**
-  - 复用 AstrBot `cmd_config.json` 中已配置的 `provider_sources`（自动继承 API Base、Key 与代理设置），默认使用轻量快速模型（如阿里云百炼 `qwen3.7-flash`），与主聊天模型解耦，避免每轮「是/否」判定消耗昂贵主模型额度。
+### ✨ Key Features
+- **214 Built-in Puzzles**: Curated & deduplicated bank across `清汤` (light), `红汤` (thriller), `脑洞` (creative), and `精选` (featured).
+- **AI Original Puzzles**: Say `开汤 AI` to generate a brand-new, self-consistent puzzle on the fly.
+- **Anonymous Mystery Host**: DM the bot with `出汤` to submit your own surface + solution, and the bot will host it anonymously in your group chat.
+- **Natural Language Triggering & High Priority (`priority=120`)**: Recognizes natural phrases (`开汤`, `来道海龟汤`, `开把海龟汤玩玩`, `来个红汤海龟汤`, etc.) and intercepts cleanly before main chat LLM to prevent overlapping games.
+- **Smart Judge + Clue Board + Leaderboard**: Strict Yes / No / Irrelevant / Partial verdicts, progressive hints (up to 3), clue board (`线索`), and per-group leaderboard (`汤王榜`).
 
 ---
 
-## 安装方式
+<a id="中文说明"></a>
+## 中文说明
 
-### 方式一：AstrBot WebUI 安装（推荐）
-1. 打开 AstrBot WebUI → **插件管理** → **安装插件**；
-2. 粘贴本仓库地址：
-   ```text
-   https://github.com/Xiyuuu2333/astrbot_plugin_xiaoyu_soup
-   ```
-3. 安装后在插件配置中确认 `provider_source_id` 与 `judge_model`（默认为 `qwen` / `qwen3.7-flash`），保存并重载即可。
+让机器人亲自担任主持人的 QQ 群多人文字**海龟汤（情境推理）**插件，内置 214 道去重题库、AI 现场原创出汤、私聊投稿匿名代主持、线索板与汤王榜。
 
-### 方式二：手动克隆安装
-```bash
-cd <你的 AstrBot 数据目录>/plugins
-git clone https://github.com/Xiyuuu2333/astrbot_plugin_xiaoyu_soup.git
-```
-重启 AstrBot 或在 WebUI 重载插件即可生效。
+### ✨ 核心玩法
+- **开局**：`@机器人 来道海龟汤` / `开把海龟汤玩玩` / `开汤 红汤` / `开汤 AI`（现场原创一锅新汤）。
+- **提问与推理**：`@机器人 + 是/否问题` 或 `问 <问题>`；发送 `猜 <你的推理>` 提交完整真相，猜中自动结算上榜。
+- **辅助指令**：`汤面`（重看题目）、`线索`（已确认线索板）、`提示`（渐进提示，每局最多 3 次）、`揭晓`（看汤底结束本局）、`汤王榜`（群排行榜）。
+- **隐藏玩法（神秘汤主）**：私聊发送 `出汤`，把自备汤面与汤底交给机器人，由它在群里匿名代主持。
+- **防冲突拦截**：监听优先级 `priority=120`，命中开局/提问指令后直接截断事件，避免与主模型闲聊重叠出题。
 
----
-
-## 玩法与指令一览
-
-| 功能 | 发送指令 | 说明 |
-| --- | --- | --- |
-| **随机开汤** | `开汤`、`@机器人 开汤` 或 `@机器人 来道海龟汤` | 从全部 214 道题库中不重复随机抽题 |
-| **指定口味开汤** | `开汤 清汤` / `开汤 红汤` / `开汤 脑洞` / `开汤 精选` | 按分类抽题（`精选` 仅抽 36 道带手写 3 级提示的题） |
-| **AI 原创出汤** | `开汤 AI`（或 `开汤 现编`） | 现场生成一道全新的原创海龟汤 |
-| **提是非问题** | `@机器人 <问题>` 或 `问 <问题>` | 裁判返回 `是 / 不是 / 无关 / 接近了` + 短评；猜中全部核心真相自动结算 |
-| **提交完整推理** | `猜 <你的推理>`（或 `真相 <推理>`） | 评估推理还原度百分比，命中核心真相自动获胜并计入排行榜 |
-| **查看汤面** | `汤面`（或 `查看汤面`） | 重新展示本题汤面与已提问/提示次数 |
-| **线索复盘** | `线索`（或 `复盘`） | 展示本局所有已确认的「是 / 接近」精简线索 |
-| **获取提示** | `提示`（或 `给个提示`） | 获取渐进式提示（每局默认最多 3 次，动态生成不重复） |
-| **揭晓 / 结束** | `揭晓` / `看汤底` / `结束海龟汤` | 提前公布完整汤底并结束本局 |
-| **群内排行榜** | `汤王榜`（或 `海龟汤排行`） | 查看本群猜中局数与累计提问排行 |
-| **查看帮助** | `海龟汤帮助` | 发送简洁版玩法卡片 |
-| **私聊投稿代主持** | 私聊机器人发送 `出汤` | 按提示发送 `出汤 <群号>` + `汤面：` + `汤底：`，匿名投递到群里开局 |
-
----
-
-## 配置项说明
-
-所有配置均可在 AstrBot WebUI 的插件设置页面可视化调整（对应 [`_conf_schema.json`](./_conf_schema.json)）：
-
-| 配置键 | 默认值 | 说明 |
-| --- | --- | --- |
-| `enabled` | `true` | 是否启用本插件 |
-| `provider_source_id` | `"qwen"` | 读取 `cmd_config.json` 中对应 ID 的 `provider_sources`（含 `api_base`、`key`、`proxy`） |
-| `judge_model` | `"qwen3.7-flash"` | 问答判定、推理验收与动态提示使用的模型名 |
-| `create_model` | `"qwen3.7-flash"` | `开汤 AI` 原创出题使用的模型名 |
-| `default_group_id` | `""` | 私聊 `出汤` 未写群号时的默认投递群号 |
-| `max_questions` | `40` | 单局最大提问次数（`0` 为不限） |
-| `max_hints` | `3` | 单局最多可用提示次数 |
-| `auto_expire_minutes` | `60` | 无互动自动过期时间（分钟），避免残局卡死 |
-| `allow_in_private` | `true` | 是否允许在私聊中单人游玩 |
-
----
-
-## 致谢与开源协议
-
-- 社区去重题库（[`community_puzzles.json`](./community_puzzles.json)）整理并致谢以下开源项目：
-  - [KONpiGG/astrbot_plugin_soupai](https://github.com/KONpiGG/astrbot_plugin_soupai)（AGPL-3.0）
-  - [anchorAnc/astrbot_plugin_TurtleSoup](https://github.com/anchorAnc/astrbot_plugin_TurtleSoup)（AGPL-3.0）
-- 本项目遵循 **GNU Affero General Public License v3.0（[LICENSE](./LICENSE)）** 开源协议。
+## 📄 License
+MIT License
